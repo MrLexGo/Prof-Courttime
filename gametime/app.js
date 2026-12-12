@@ -2,9 +2,7 @@
   'use strict';
 
   const $ = id => document.getElementById(id);
-  const status = s => {
-    $('status').textContent = s;
-  };
+  const status = s => $('status').textContent = s;
 
   const SUPABASE_URL = 'https://dxgskzqanrhxofattuxg.supabase.co';
   const SUPABASE_KEY = 'sb_publishable_0ZZ8PrO5MOkhYZ5H2bLwaw_i83CcOJE';
@@ -42,17 +40,14 @@
     return data;
   }
 
+  function rpc(name, args) {
+    return checked(db.rpc(name, args));
+  }
+
   function element(tag, text, className) {
     const el = document.createElement(tag);
-
-    if (text !== undefined) {
-      el.textContent = text;
-    }
-
-    if (className) {
-      el.className = className;
-    }
-
+    if (text !== undefined) el.textContent = text;
+    if (className) el.className = className;
     return el;
   }
 
@@ -75,11 +70,7 @@
   function button(text, handler, secondary = false) {
     const b = element('button', text);
     b.type = 'button';
-
-    if (secondary) {
-      b.className = 'secondary';
-    }
-
+    if (secondary) b.className = 'secondary';
     b.onclick = handler;
     return b;
   }
@@ -87,15 +78,22 @@
   function field(labelText, value, required = false) {
     const label = element('label', labelText);
     const input = document.createElement('input');
-
     input.type = 'text';
     input.value = value ?? '';
     input.required = required;
     input.autocomplete = 'off';
-
     label.append(input);
-
     return { label, input };
+  }
+
+  function section() {
+    const el = element('section');
+    el.style.cssText =
+      'border:1px solid #555;' +
+      'border-radius:12px;' +
+      'padding:12px;' +
+      'margin:12px 0';
+    return el;
   }
 
   async function load(session) {
@@ -148,9 +146,8 @@
         'Welcome';
 
       for (const m of memberships) {
-        const o = document.createElement('option');
+        const o = element('option', m.name);
         o.value = m.team_id;
-        o.textContent = m.name;
         $('teams').append(o);
       }
 
@@ -205,8 +202,7 @@
         ];
 
     for (const item of items) {
-      const b = document.createElement('button');
-      b.textContent = item;
+      const b = element('button', item);
       b.onclick = () => openPanel(item, m, b);
       $('nav').append(b);
     }
@@ -214,15 +210,15 @@
     openPanel('Overview', m, $('nav').firstChild);
   }
 
-  async function refreshRoster(m, version, message = '') {
+  async function refreshPanel(item, m, version, message = '') {
     if (!isCurrent(version, m)) return;
 
-    const rosterButton = Array.from(
+    const navButton = Array.from(
       $('nav').children
-    ).find(b => b.textContent === 'Roster');
+    ).find(b => b.textContent === item);
 
-    if (rosterButton) {
-      await openPanel('Roster', m, rosterButton, message);
+    if (navButton) {
+      await openPanel(item, m, navButton, message);
     }
   }
 
@@ -230,25 +226,16 @@
     if (!isCurrent(version, m) || !canCoach(m)) return;
 
     const panel = $('panel');
+    $('roster-editor')?.remove();
 
-    const oldEditor = document.getElementById('roster-editor');
-
-    if (oldEditor) {
-      oldEditor.remove();
-    }
-
-    const editor = document.createElement('section');
+    const editor = section();
     editor.id = 'roster-editor';
-    editor.style.margin = '16px 0';
-    editor.style.padding = '14px';
-    editor.style.border = '1px solid #555';
-    editor.style.borderRadius = '12px';
 
     editor.append(
       element('h3', player ? 'Edit player' : 'Add player')
     );
 
-    const form = document.createElement('form');
+    const form = element('form');
 
     const first = field(
       'First name',
@@ -322,19 +309,18 @@
       feedback.textContent = 'Saving player…';
 
       try {
-        await checked(
-          db.rpc('save_roster_player', {
-            p_team_id: m.team_id,
-            p_first_name: firstName,
-            p_last_name: last.input.value.trim(),
-            p_jersey_number:
-              jersey.input.value.trim() || null,
-            p_player_id:
-              player?.player_id || player?.id || null
-          })
-        );
+        await rpc('save_roster_player', {
+          p_team_id: m.team_id,
+          p_first_name: firstName,
+          p_last_name: last.input.value.trim(),
+          p_jersey_number:
+            jersey.input.value.trim() || null,
+          p_player_id:
+            player?.player_id || player?.id || null
+        });
 
-        await refreshRoster(
+        await refreshPanel(
+          'Roster',
           m,
           version,
           player
@@ -343,10 +329,8 @@
         );
 
       } catch (e) {
-        if (isCurrent(version, m)) {
-          feedback.textContent =
-            'Unable to save player: ' + e.message;
-        }
+        feedback.textContent =
+          'Unable to save player: ' + e.message;
 
       } finally {
         save.disabled = false;
@@ -375,30 +359,28 @@
       player.last_name
     ].filter(Boolean).join(' ');
 
-    const confirmed = window.confirm(
+    if (!window.confirm(
       active
         ? 'Restore ' + name + ' to the active roster?'
         : 'Archive ' + name +
           '? Historical game records will be retained.'
-    );
-
-    if (!confirmed) return;
+    )) return;
 
     control.disabled = true;
+
     feedback.textContent = active
       ? 'Restoring player…'
       : 'Archiving player…';
 
     try {
-      await checked(
-        db.rpc('set_roster_player_active', {
-          p_team_id: m.team_id,
-          p_player_id: player.player_id || player.id,
-          p_active: active
-        })
-      );
+      await rpc('set_roster_player_active', {
+        p_team_id: m.team_id,
+        p_player_id: player.player_id || player.id,
+        p_active: active
+      });
 
-      await refreshRoster(
+      await refreshPanel(
+        'Roster',
         m,
         version,
         active
@@ -407,10 +389,8 @@
       );
 
     } catch (e) {
-      if (isCurrent(version, m)) {
-        feedback.textContent =
-          'Unable to update player: ' + e.message;
-      }
+      feedback.textContent =
+        'Unable to update player: ' + e.message;
 
     } finally {
       control.disabled = false;
@@ -423,12 +403,10 @@
       return;
     }
 
-    const result = await checked(
-      db.rpc('get_coach_roster', {
-        p_team_id: m.team_id,
-        p_include_archived: true
-      })
-    );
+    const result = await rpc('get_coach_roster', {
+      p_team_id: m.team_id,
+      p_include_archived: true
+    });
 
     if (!isCurrent(version, m)) return;
 
@@ -437,21 +415,7 @@
       : result?.players || result?.roster;
 
     if (!Array.isArray(players)) {
-      throw new Error(
-        'Unexpected roster response format.'
-      );
-    }
-
-    const validPlayers = players.every(p =>
-      (p.player_id || p.id) &&
-      typeof p.first_name === 'string' &&
-      typeof p.active === 'boolean'
-    );
-
-    if (!validPlayers) {
-      throw new Error(
-        'Unexpected player record format.'
-      );
+      throw new Error('Unexpected roster response format.');
     }
 
     const activePlayers = players.filter(
@@ -463,58 +427,50 @@
     );
 
     const panel = $('panel');
-
     const feedback = element('p', message || '');
-    feedback.setAttribute('role', 'status');
 
+    feedback.setAttribute('role', 'status');
     panel.append(feedback);
 
-    const counts = document.createElement('div');
+    const counts = element('div');
 
-    counts.style.display = 'grid';
-    counts.style.gridTemplateColumns = 'repeat(3, 1fr)';
-    counts.style.gap = '8px';
-    counts.style.margin = '12px 0';
+    counts.style.cssText =
+      'display:grid;' +
+      'grid-template-columns:repeat(3,1fr);' +
+      'gap:8px;margin:12px 0';
 
     for (const [label, count] of [
       ['Active', activePlayers.length],
       ['Archived', archivedPlayers.length],
       ['Total', players.length]
     ]) {
-      const box = document.createElement('div');
+      const box = element('div');
 
-      box.style.textAlign = 'center';
-      box.style.padding = '12px 4px';
-      box.style.border = '1px solid #555';
-      box.style.borderRadius = '10px';
+      box.style.cssText =
+        'text-align:center;padding:12px 4px;' +
+        'border:1px solid #555;border-radius:10px';
 
       const number = element('strong', String(count));
+
       number.style.display = 'block';
       number.style.fontSize = '24px';
 
-      box.append(
-        number,
-        element('small', label)
-      );
-
+      box.append(number, element('small', label));
       counts.append(box);
     }
 
     panel.append(counts);
 
     panel.append(
-      button(
-        '+ Add player',
-        () => playerEditor(m, version)
-      )
+      button('+ Add player', () => playerEditor(m, version))
     );
 
-    const filters = document.createElement('div');
+    const filters = element('div');
 
-    filters.style.display = 'grid';
-    filters.style.gridTemplateColumns = 'repeat(3, 1fr)';
-    filters.style.gap = '6px';
-    filters.style.margin = '12px 0';
+    filters.style.cssText =
+      'display:grid;' +
+      'grid-template-columns:repeat(3,minmax(0,1fr));' +
+      'gap:6px;margin:12px 0';
 
     for (const [key, label] of [
       ['active', 'Active'],
@@ -525,12 +481,13 @@
         label,
         async () => {
           if (!isCurrent(version, m)) return;
-
           rosterFilter = key;
-          await refreshRoster(m, version);
+          await refreshPanel('Roster', m, version);
         },
         rosterFilter !== key
       );
+
+      b.style.width = '100%';
 
       b.setAttribute(
         'aria-pressed',
@@ -563,19 +520,16 @@
       line(
         rosterFilter === 'archived'
           ? 'No archived players.'
-          : 'No players yet. Add a player to begin.'
+          : rosterFilter === 'active'
+            ? 'No active players.'
+            : 'No players yet.'
       );
 
       return;
     }
 
     for (const player of sortedPlayers) {
-      const card = document.createElement('div');
-
-      card.style.border = '1px solid #444';
-      card.style.borderRadius = '10px';
-      card.style.padding = '12px';
-      card.style.margin = '10px 0';
+      const card = section();
 
       const name = [
         player.first_name,
@@ -584,10 +538,12 @@
 
       const heading = element(
         'strong',
-        (player.jersey_number != null &&
-         player.jersey_number !== ''
-          ? '#' + player.jersey_number + ' · '
-          : '') + name
+        (
+          player.jersey_number != null &&
+          player.jersey_number !== ''
+            ? '#' + player.jersey_number + ' · '
+            : ''
+        ) + name
       );
 
       const playerStatus = element(
@@ -595,15 +551,13 @@
         player.active ? 'Active' : 'Archived'
       );
 
-      playerStatus.style.margin = '6px 0';
       playerStatus.style.color =
         player.active ? '#86efac' : '#a1a1aa';
 
-      const actions = document.createElement('div');
+      const actions = element('div');
 
-      actions.style.display = 'grid';
-      actions.style.gridTemplateColumns = '1fr 1fr';
-      actions.style.gap = '8px';
+      actions.style.cssText =
+        'display:grid;grid-template-columns:1fr 1fr;gap:8px';
 
       const edit = button(
         'Edit',
@@ -625,22 +579,13 @@
       );
 
       actions.append(edit, toggle);
-
-      card.append(
-        heading,
-        playerStatus,
-        actions
-      );
-
+      card.append(heading, playerStatus, actions);
       panel.append(card);
     }
   }
 
   async function renderGames(m, version, message) {
     const coach = canCoach(m);
-
-    const rpc = (name, args) =>
-      checked(db.rpc(name, args));
 
     const [result, seasons, rules] = await Promise.all([
       rpc('get_viewer_team_games', {
@@ -667,17 +612,8 @@
     feedback.setAttribute('role', 'status');
     panel.append(feedback);
 
-    const refresh = msg => {
-      if (isCurrent(version, m)) {
-        return openPanel(
-          'Games',
-          m,
-          Array.from($('nav').children)
-            .find(b => b.textContent === 'Games'),
-          msg
-        );
-      }
-    };
+    const refresh = msg =>
+      refreshPanel('Games', m, version, msg);
 
     function minimumForm(
       parent,
@@ -743,10 +679,7 @@
     }
 
     if (coach) {
-      const r =
-        rules?.rules ||
-        rules?.game_rules ||
-        rules;
+      const r = rules?.rules || rules?.game_rules || rules;
 
       minimumForm(
         panel,
@@ -822,13 +755,7 @@
     }
 
     for (const game of result.games) {
-      const card = element('section');
-
-      card.style.cssText =
-        'border:1px solid #555;' +
-        'border-radius:12px;' +
-        'padding:12px;' +
-        'margin:12px 0';
+      const card = section();
 
       const state = game.game_status || game.status;
 
@@ -844,6 +771,10 @@
             new Date(game.scheduled_at).toLocaleString()
           )
         );
+      }
+
+      if (game.location) {
+        card.append(element('p', game.location));
       }
 
       panel.append(card);
@@ -867,9 +798,7 @@
           try {
             const settings = await rpc(
               'get_coach_game_settings',
-              {
-                p_game_id: game.game_id
-              }
+              { p_game_id: game.game_id }
             );
 
             if (!isCurrent(version, m)) return;
@@ -920,9 +849,7 @@
 
               if (!isCurrent(version, m)) return;
 
-              detail.append(
-                element('h3', 'Attendance')
-              );
+              detail.append(element('h3', 'Attendance'));
 
               if (!players.length) {
                 detail.append(
@@ -934,6 +861,9 @@
                 const label = element('label');
                 const cb = element('input');
 
+                label.style.cssText =
+                  'display:flex;align-items:center;gap:10px';
+
                 cb.type = 'checkbox';
                 cb.checked = p.availability === 'present';
                 cb.style.width = 'auto';
@@ -941,7 +871,6 @@
                 label.append(
                   cb,
                   document.createTextNode(
-                    ' ' +
                     (
                       p.jersey_number_snapshot == null
                         ? ''
@@ -960,7 +889,6 @@
 
                 cb.onchange = async () => {
                   const desired = cb.checked;
-
                   cb.disabled = true;
 
                   try {
@@ -970,11 +898,11 @@
                       p_present: desired
                     });
 
-                    msg.textContent = ' Saved';
+                    msg.textContent = 'Saved';
 
                   } catch (e) {
                     cb.checked = !desired;
-                    msg.textContent = ' ' + e.message;
+                    msg.textContent = e.message;
 
                   } finally {
                     cb.disabled = false;
@@ -996,21 +924,24 @@
                 select.append(o);
               }
 
+              const currentSeason =
+                s.season_id || game.season_id || '';
+
               if (
-                s.season_id &&
+                currentSeason &&
                 !Array.from(select.options)
-                  .some(o => o.value === s.season_id)
+                  .some(o => o.value === currentSeason)
               ) {
                 const o = element(
                   'option',
                   'Current archived season'
                 );
 
-                o.value = s.season_id;
+                o.value = currentSeason;
                 select.append(o);
               }
 
-              select.value = s.season_id || '';
+              select.value = currentSeason;
 
               const label = element(
                 'label',
@@ -1066,26 +997,628 @@
     }
   }
 
+  async function renderGameDay(m, version) {
+    if (!canCoach(m)) return;
+
+    const games = await rpc(
+      'get_viewer_team_games',
+      { p_team_id: m.team_id }
+    );
+
+    if (!isCurrent(version, m)) return;
+
+    const panel = $('panel');
+    const select = element('select');
+
+    const placeholder = element('option', 'Choose game');
+
+    placeholder.value = '';
+    select.append(placeholder);
+
+    for (const g of games.games || []) {
+      const state = g.game_status || g.status;
+
+      if (![
+        'scheduled',
+        'in_progress',
+        'halftime',
+        'completed'
+      ].includes(state)) continue;
+
+      const o = element(
+        'option',
+        g.opponent + ' · ' + state
+      );
+
+      o.value = g.game_id;
+      select.append(o);
+    }
+
+    const body = element('div');
+    const feedback = element('p', '');
+
+    feedback.setAttribute('role', 'status');
+
+    panel.append(select, feedback, body);
+
+    let game = '';
+    let session = null;
+    let busy = false;
+    let refreshing = false;
+    let d = null;
+    let timer = null;
+    let lastBeat = 0;
+    let epoch = 0;
+
+    const chosen = new Set();
+    const outgoing = new Set();
+    const incoming = new Set();
+
+    const current = () => isCurrent(version, m);
+
+    const args = () => ({
+      p_game_id: game,
+      p_session_id: session,
+      p_expected_revision: d.command_revision
+    });
+
+    const fmt = s => {
+      const seconds = Math.max(0, Number(s) || 0);
+
+      return (
+        Math.floor(seconds / 60) +
+        ':' +
+        String(Math.floor(seconds % 60)).padStart(2, '0')
+      );
+    };
+
+    const release = async () => {
+      const g = game;
+      const s = session;
+
+      session = null;
+
+      if (s) {
+        try {
+          await rpc('release_game_operator', {
+            p_game_id: g,
+            p_session_id: s
+          });
+        } catch (e) {
+          // The operator lease will expire.
+        }
+      }
+    };
+
+    async function refresh() {
+      const token = epoch;
+      const g = game;
+
+      if (!g) return;
+
+      const data = await rpc(
+        'get_coach_rotation_dashboard',
+        { p_game_id: g }
+      );
+
+      if (!current() || token !== epoch) return;
+
+      d = data;
+      draw();
+    }
+
+    async function act(fn) {
+      if (busy || refreshing || !current()) return;
+
+      if (!navigator.onLine) {
+        feedback.textContent =
+          'Offline. Reconnect before operating the game.';
+        return;
+      }
+
+      busy = true;
+      select.disabled = true;
+      feedback.textContent = 'Working…';
+
+      try {
+        await fn();
+        feedback.textContent = 'Saved.';
+        await refresh();
+
+      } catch (e) {
+        feedback.textContent = e.message;
+
+        try {
+          await refresh();
+        } catch (_) {}
+
+      } finally {
+        busy = false;
+        select.disabled = false;
+      }
+    }
+
+    function draw() {
+      if (!d || !current()) return;
+
+      body.replaceChildren();
+
+      const state = d.game_status;
+      const active = state === 'in_progress';
+
+      const picking = [
+        'scheduled',
+        'halftime'
+      ].includes(state);
+
+      const scoreboard = section();
+
+      scoreboard.style.textAlign = 'center';
+
+      scoreboard.append(
+        element(
+          'h3',
+          state.replaceAll('_', ' ') +
+          ' · Half ' + d.period_number
+        )
+      );
+
+      const clock = element(
+        'h1',
+        fmt(d.clock_remaining_seconds)
+      );
+
+      clock.style.cssText =
+        'font-size:64px;line-height:1.1;' +
+        'margin:12px 0;color:#ff9d19;' +
+        'font-variant-numeric:tabular-nums';
+
+      scoreboard.append(clock);
+
+      scoreboard.append(
+        element('p', d.clock_status || '')
+      );
+
+      const players = d.players || [];
+
+      const eligible = players.filter(
+        p => p.available_for_play
+      );
+
+      const met = eligible.filter(
+        p => Number(p.needed_seconds) === 0
+      ).length;
+
+      scoreboard.append(
+        element(
+          'p',
+          met + '/' + eligible.length +
+          ' available players minimum met'
+        )
+      );
+
+      body.append(scoreboard);
+
+      if (d.collective_compliance_feasible === false) {
+        const warning = element(
+          'p',
+          'Warning: minimum playing time may be impossible.'
+        );
+
+        warning.style.color = '#fca5a5';
+        body.append(warning);
+      }
+
+      if (state === 'completed' || d.finalized) {
+        body.append(element('h3', 'Final playing time'));
+
+        for (const p of players) {
+          body.append(
+            element(
+              'p',
+              p.display_name + ' · ' +
+              fmt(p.played_seconds)
+            )
+          );
+        }
+
+        return;
+      }
+
+      body.append(
+        button(
+          session
+            ? 'Release controls'
+            : 'Take game controls',
+          () => act(async () => {
+            if (session) {
+              await release();
+              return;
+            }
+
+            const r = await rpc(
+              'acquire_game_operator',
+              { p_game_id: game }
+            );
+
+            session = (
+              Array.isArray(r) ? r[0] : r
+            )?.session_id;
+
+            if (!session) {
+              throw new Error(
+                'No operator session returned.'
+              );
+            }
+
+            lastBeat = Date.now();
+          })
+        )
+      );
+
+      const command = (name, extra = {}) =>
+        act(() => rpc(name, {
+          ...args(),
+          ...extra
+        }));
+
+      if (active && session) {
+        const controls = element('div');
+
+        controls.style.cssText =
+          'display:grid;' +
+          'grid-template-columns:1fr 1fr;' +
+          'gap:8px;margin:12px 0';
+
+        controls.append(
+          button(
+            d.clock_status === 'running'
+              ? 'Timeout / Pause'
+              : 'Resume',
+            () => command(
+              'control_game_clock',
+              {
+                p_action:
+                  d.clock_status === 'running'
+                    ? 'pause'
+                    : 'resume'
+              }
+            )
+          )
+        );
+
+        controls.append(
+          button(
+            'Sync clock',
+            () => {
+              const v = window.prompt(
+                'Enter scoreboard time MM:SS',
+                fmt(d.clock_remaining_seconds)
+              );
+
+              if (v === null) return;
+
+              const match =
+                /^(\d{1,2}):([0-5]\d)$/.exec(v);
+
+              if (!match) {
+                feedback.textContent = 'Use MM:SS.';
+                return;
+              }
+
+              command('control_game_clock', {
+                p_action: 'sync',
+                p_remaining_seconds:
+                  Number(match[1]) * 60 +
+                  Number(match[2])
+              });
+            },
+            true
+          )
+        );
+
+        body.append(controls);
+
+        if (d.clock_remaining_seconds === 0) {
+          body.append(
+            button(
+              'End half / Finish game',
+              () => {
+                if (!window.confirm(
+                  'Confirm end of period?'
+                )) return;
+
+                act(async () => {
+                  const s = await rpc(
+                    'get_coach_game_settings',
+                    { p_game_id: game }
+                  );
+
+                  await rpc(
+                    d.period_number >= s.periods
+                      ? 'complete_game'
+                      : 'end_game_period',
+                    args()
+                  );
+
+                  chosen.clear();
+                  outgoing.clear();
+                  incoming.clear();
+                });
+              }
+            )
+          );
+        }
+      }
+
+      const grid = element('div');
+
+      grid.style.cssText =
+        'display:grid;' +
+        'grid-template-columns:repeat(2,minmax(0,1fr));' +
+        'gap:8px;margin:12px 0';
+
+      for (const on of [true, false]) {
+        const col = element('div');
+
+        col.append(
+          element(
+            'h3',
+            picking
+              ? on ? 'Selected' : 'Available'
+              : on ? 'On court' : 'Bench'
+          )
+        );
+
+        for (const p of players) {
+          if (
+            (
+              picking
+                ? chosen.has(p.player_id)
+                : p.on_court
+            ) !== on
+          ) continue;
+
+          const id = p.player_id;
+
+          const set = picking
+            ? chosen
+            : on
+              ? outgoing
+              : incoming;
+
+          const label =
+            (
+              p.jersey_number == null
+                ? ''
+                : '#' + p.jersey_number + ' '
+            ) +
+            p.display_name +
+            ' · ' + fmt(p.played_seconds) +
+            ' · Need ' + fmt(p.needed_seconds);
+
+          const b = button(
+            label,
+            () => {
+              if (busy || !session) return;
+
+              if (set.has(id)) {
+                set.delete(id);
+
+              } else if (
+                !picking ||
+                chosen.size < d.players_on_court
+              ) {
+                set.add(id);
+              }
+
+              draw();
+            },
+            !set.has(id)
+          );
+
+          b.style.cssText =
+            'width:100%;margin:4px 0;' +
+            'white-space:normal;' +
+            'min-height:58px';
+
+          b.disabled =
+            !session || !p.available_for_play;
+
+          if (!p.available_for_play) {
+            b.textContent += ' · Unavailable';
+          }
+
+          col.append(b);
+        }
+
+        grid.append(col);
+      }
+
+      body.append(grid);
+
+      if (session && picking) {
+        body.append(
+          button(
+            'Confirm starting ' +
+              d.players_on_court +
+              ' (' + chosen.size + ' selected)',
+            () => {
+              if (chosen.size !== d.players_on_court) {
+                feedback.textContent =
+                  'Select exactly ' +
+                  d.players_on_court +
+                  ' available players.';
+                return;
+              }
+
+              if (!window.confirm(
+                state === 'scheduled'
+                  ? 'Start this game with the selected lineup?'
+                  : 'Start the next half with the selected lineup?'
+              )) return;
+
+              act(async () => {
+                await rpc(
+                  state === 'scheduled'
+                    ? 'start_game'
+                    : 'start_next_period',
+                  {
+                    ...args(),
+                    p_player_ids: [...chosen]
+                  }
+                );
+
+                chosen.clear();
+              });
+            }
+          )
+        );
+      }
+
+      if (session && active) {
+        body.append(
+          button(
+            'Substitute ' +
+              outgoing.size + ' out / ' +
+              incoming.size + ' in',
+            () => {
+              if (
+                !outgoing.size ||
+                outgoing.size !== incoming.size
+              ) {
+                feedback.textContent =
+                  'Select equal numbers from court and bench.';
+                return;
+              }
+
+              act(async () => {
+                await rpc('substitute_players', {
+                  ...args(),
+                  p_outgoing_ids: [...outgoing],
+                  p_incoming_ids: [...incoming]
+                });
+
+                outgoing.clear();
+                incoming.clear();
+              });
+            }
+          )
+        );
+
+        body.append(
+          button(
+            'Clear substitution selection',
+            () => {
+              outgoing.clear();
+              incoming.clear();
+              draw();
+            },
+            true
+          )
+        );
+      }
+    }
+
+    select.onchange = async () => {
+      epoch++;
+      busy = true;
+      select.disabled = true;
+
+      await release();
+
+      game = select.value;
+      d = null;
+
+      chosen.clear();
+      outgoing.clear();
+      incoming.clear();
+
+      body.replaceChildren();
+      feedback.textContent = '';
+
+      try {
+        if (game) await refresh();
+
+      } catch (e) {
+        feedback.textContent = e.message;
+
+      } finally {
+        busy = false;
+        select.disabled = false;
+      }
+    };
+
+    timer = setInterval(async () => {
+      if (!current()) {
+        clearInterval(timer);
+        await release();
+        return;
+      }
+
+      if (!game || busy || refreshing) return;
+
+      refreshing = true;
+
+      try {
+        if (
+          session &&
+          Date.now() - lastBeat > 25000
+        ) {
+          await rpc('heartbeat_game_operator', {
+            p_game_id: game,
+            p_session_id: session
+          });
+
+          lastBeat = Date.now();
+        }
+
+        await refresh();
+
+      } catch (e) {
+        feedback.textContent =
+          'Refresh failed: ' + e.message;
+
+        if (/session|operator/i.test(e.message)) {
+          session = null;
+          if (d) draw();
+        }
+
+      } finally {
+        refreshing = false;
+      }
+
+    }, 1500);
+  }
+
   async function openPanel(item, m, b, message = '') {
     const version = ++panelVersion;
 
     for (const el of $('nav').children) {
-      el.setAttribute('aria-current', String(el === b));
+      el.setAttribute(
+        'aria-current',
+        String(el === b)
+      );
     }
 
     $('panel').replaceChildren();
 
-    const h = element('h2', item);
-    $('panel').append(h);
+    $('panel').append(element('h2', item));
 
     if (item === 'Overview') {
       line(m.name + ' · ' + m.role);
       line('Roster management is enabled.');
-      line('Live game controls are not enabled yet.');
+      line('Game management is enabled.');
+      line('Live Game Day controls are available for testing.');
       return;
     }
 
     try {
+      if (item === 'Game Day') {
+        await renderGameDay(m, version);
+        return;
+      }
+
       if (item === 'Roster') {
         await renderRoster(m, version, message);
         return;
@@ -1097,37 +1630,30 @@
       }
 
       if (item === 'Seasons') {
-        const result = await checked(
-          item === 'Games'
-            ? db.rpc('get_viewer_team_games', {
-                p_team_id: m.team_id
-              })
-            : db.rpc('get_team_seasons', {
-                p_team_id: m.team_id,
-                p_include_archived: false
-              })
+        const result = await rpc(
+          'get_team_seasons',
+          {
+            p_team_id: m.team_id,
+            p_include_archived: false
+          }
         );
 
         if (!isCurrent(version, m)) return;
 
-        const rows =
-          result[item === 'Games' ? 'games' : 'seasons'] || [];
+        const rows = result.seasons || [];
 
         if (!rows.length) {
           line('No records yet.');
         }
 
         for (const r of rows) {
-          line(
-            item === 'Games'
-              ? (r.opponent || 'Game') + ' · ' + r.status
-              : r.name || r.season_name || 'Season'
-          );
+          line(r.name || r.season_name || 'Season');
         }
 
-      } else {
-        line('Available in a later development phase.');
+        return;
       }
+
+      line('Available in a later development phase.');
 
     } catch (e) {
       if (isCurrent(version, m)) {
@@ -1166,6 +1692,7 @@
   $('logout').onclick = async () => {
     try {
       await checked(db.auth.signOut());
+
     } catch (e) {
       status('Sign-out failed: ' + e.message);
     }
@@ -1214,7 +1741,7 @@
 
   if (footer) {
     footer.textContent =
-      'Phase 11C.5 · Game management';
+      'Phase 11D.2 · Live Game Day';
   }
 
   initialize();
