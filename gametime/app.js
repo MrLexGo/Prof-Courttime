@@ -1,4 +1,3 @@
-
 (function () {
   'use strict';
 
@@ -637,6 +636,436 @@
     }
   }
 
+  async function renderGames(m, version, message) {
+    const coach = canCoach(m);
+
+    const rpc = (name, args) =>
+      checked(db.rpc(name, args));
+
+    const [result, seasons, rules] = await Promise.all([
+      rpc('get_viewer_team_games', {
+        p_team_id: m.team_id
+      }),
+      coach
+        ? rpc('get_team_seasons', {
+            p_team_id: m.team_id,
+            p_include_archived: false
+          })
+        : null,
+      coach
+        ? rpc('get_coach_game_rules', {
+            p_team_id: m.team_id
+          })
+        : null
+    ]);
+
+    if (!isCurrent(version, m)) return;
+
+    const panel = $('panel');
+    const feedback = element('p', message || '');
+
+    feedback.setAttribute('role', 'status');
+    panel.append(feedback);
+
+    const refresh = msg => {
+      if (isCurrent(version, m)) {
+        return openPanel(
+          'Games',
+          m,
+          Array.from($('nav').children)
+            .find(b => b.textContent === 'Games'),
+          msg
+        );
+      }
+    };
+
+    function minimumForm(
+      parent,
+      label,
+      seconds,
+      saveFn,
+      max
+    ) {
+      const form = element('form');
+
+      const f = field(
+        label,
+        seconds == null ? '' : seconds / 60,
+        true
+      );
+
+      f.input.type = 'number';
+      f.input.min = '0';
+      f.input.step = '1';
+
+      if (Number.isFinite(max)) {
+        f.input.max = String(max / 60);
+      }
+
+      const save = element('button', 'Save minimum');
+      save.type = 'submit';
+
+      const msg = element('p', '');
+      msg.setAttribute('role', 'status');
+
+      form.append(f.label, save, msg);
+      parent.append(form);
+
+      form.onsubmit = async e => {
+        e.preventDefault();
+
+        if (!isCurrent(version, m)) return;
+
+        const n = Number(f.input.value);
+
+        if (
+          !f.input.value ||
+          !Number.isInteger(n) ||
+          n < 0
+        ) {
+          msg.textContent = 'Enter whole minutes.';
+          return;
+        }
+
+        save.disabled = true;
+
+        try {
+          await saveFn(n * 60);
+          await refresh('Minimum saved successfully.');
+
+        } catch (e) {
+          msg.textContent = e.message;
+
+        } finally {
+          save.disabled = false;
+        }
+      };
+    }
+
+    if (coach) {
+      const r =
+        rules?.rules ||
+        rules?.game_rules ||
+        rules;
+
+      minimumForm(
+        panel,
+        'Team default minimum (minutes)',
+        r?.minimum_play_seconds,
+        seconds => rpc('set_team_minimum_play_time', {
+          p_team_id: m.team_id,
+          p_minimum_seconds: seconds
+        }),
+        r?.periods * r?.period_seconds
+      );
+
+      const form = element('form');
+
+      const opponent = field('Opponent', '', true);
+      const date = field('Game date and time', '');
+      const location = field('Location', '');
+
+      date.input.type = 'datetime-local';
+
+      const save = element('button', 'Create game');
+      save.type = 'submit';
+
+      form.append(
+        element('h3', 'Schedule a game'),
+        opponent.label,
+        date.label,
+        location.label,
+        save
+      );
+
+      panel.append(form);
+
+      form.onsubmit = async e => {
+        e.preventDefault();
+
+        if (!isCurrent(version, m)) return;
+
+        save.disabled = true;
+
+        try {
+          await rpc('create_team_game', {
+            p_team_id: m.team_id,
+            p_opponent: opponent.input.value.trim(),
+            p_scheduled_at: date.input.value
+              ? new Date(date.input.value).toISOString()
+              : null,
+            p_location:
+              location.input.value.trim() || null,
+            p_is_simulation: false
+          });
+
+          await refresh(
+            'Game created. Open its settings to confirm attendance and minimum.'
+          );
+
+        } catch (e) {
+          feedback.textContent =
+            'Unable to create game: ' + e.message;
+
+        } finally {
+          save.disabled = false;
+        }
+      };
+    }
+
+    if (!Array.isArray(result?.games)) {
+      throw new Error('Unexpected games response.');
+    }
+
+    if (!result.games.length) {
+      line('No games yet.');
+    }
+
+    for (const game of result.games) {
+      const card = element('section');
+
+      card.style.cssText =
+        'border:1px solid #555;' +
+        'border-radius:12px;' +
+        'padding:12px;' +
+        'margin:12px 0';
+
+      const state = game.game_status || game.status;
+
+      card.append(
+        element('h3', game.opponent || 'Game'),
+        element('p', state || 'Unknown status')
+      );
+
+      if (game.scheduled_at) {
+        card.append(
+          element(
+            'p',
+            new Date(game.scheduled_at).toLocaleString()
+          )
+        );
+      }
+
+      panel.append(card);
+
+      if (!coach) continue;
+
+      const detail = element('div');
+
+      const open = button(
+        'Game settings',
+        async () => {
+          if (!isCurrent(version, m)) return;
+
+          if (detail.childNodes.length) {
+            detail.replaceChildren();
+            return;
+          }
+
+          open.disabled = true;
+
+          try {
+            const settings = await rpc(
+              'get_coach_game_settings',
+              {
+                p_game_id: game.game_id
+              }
+            );
+
+            if (!isCurrent(version, m)) return;
+
+            const s =
+              settings?.game ||
+              settings?.settings ||
+              settings;
+
+            detail.append(
+              element(
+                'p',
+                'Minimum: ' +
+                (
+                  s.minimum_play_seconds == null
+                    ? 'Unavailable'
+                    : s.minimum_play_seconds / 60 +
+                      ' minutes'
+                )
+              )
+            );
+
+            if (state === 'scheduled') {
+              minimumForm(
+                detail,
+                'Game minimum (minutes)',
+                s.minimum_play_seconds,
+                seconds => rpc(
+                  'set_game_minimum_play_time',
+                  {
+                    p_game_id: game.game_id,
+                    p_minimum_seconds: seconds
+                  }
+                ),
+                s.periods * s.period_seconds
+              );
+
+              const players = await checked(
+                db.from('game_players')
+                  .select(
+                    'player_id,' +
+                    'display_name_snapshot,' +
+                    'jersey_number_snapshot,' +
+                    'availability'
+                  )
+                  .eq('game_id', game.game_id)
+              );
+
+              if (!isCurrent(version, m)) return;
+
+              detail.append(
+                element('h3', 'Attendance')
+              );
+
+              if (!players.length) {
+                detail.append(
+                  element('p', 'No registered players.')
+                );
+              }
+
+              for (const p of players) {
+                const label = element('label');
+                const cb = element('input');
+
+                cb.type = 'checkbox';
+                cb.checked = p.availability === 'present';
+                cb.style.width = 'auto';
+
+                label.append(
+                  cb,
+                  document.createTextNode(
+                    ' ' +
+                    (
+                      p.jersey_number_snapshot == null
+                        ? ''
+                        : '#' +
+                          p.jersey_number_snapshot +
+                          ' · '
+                    ) +
+                    p.display_name_snapshot
+                  )
+                );
+
+                const msg = element('small', '');
+
+                label.append(msg);
+                detail.append(label);
+
+                cb.onchange = async () => {
+                  const desired = cb.checked;
+
+                  cb.disabled = true;
+
+                  try {
+                    await rpc('set_game_attendance', {
+                      p_game_id: game.game_id,
+                      p_player_id: p.player_id,
+                      p_present: desired
+                    });
+
+                    msg.textContent = ' Saved';
+
+                  } catch (e) {
+                    cb.checked = !desired;
+                    msg.textContent = ' ' + e.message;
+
+                  } finally {
+                    cb.disabled = false;
+                  }
+                };
+              }
+            }
+
+            if (['scheduled', 'completed'].includes(state)) {
+              const select = element('select');
+              const empty = element('option', 'No season');
+
+              empty.value = '';
+              select.append(empty);
+
+              for (const season of seasons?.seasons || []) {
+                const o = element('option', season.name);
+                o.value = season.season_id;
+                select.append(o);
+              }
+
+              if (
+                s.season_id &&
+                !Array.from(select.options)
+                  .some(o => o.value === s.season_id)
+              ) {
+                const o = element(
+                  'option',
+                  'Current archived season'
+                );
+
+                o.value = s.season_id;
+                select.append(o);
+              }
+
+              select.value = s.season_id || '';
+
+              const label = element(
+                'label',
+                'Season assignment'
+              );
+
+              label.append(select);
+              detail.append(label);
+
+              const assign = button(
+                'Save season assignment',
+                async () => {
+                  assign.disabled = true;
+
+                  try {
+                    await rpc('assign_game_to_season', {
+                      p_game_id: game.game_id,
+                      p_season_id: select.value || null
+                    });
+
+                    await refresh(
+                      'Season assignment saved.'
+                    );
+
+                  } catch (e) {
+                    feedback.textContent = e.message;
+
+                  } finally {
+                    assign.disabled = false;
+                  }
+                }
+              );
+
+              detail.append(assign);
+            }
+
+          } catch (e) {
+            detail.append(
+              element(
+                'p',
+                'Unable to load settings: ' + e.message
+              )
+            );
+
+          } finally {
+            open.disabled = false;
+          }
+        },
+        true
+      );
+
+      card.append(open, detail);
+    }
+  }
+
   async function openPanel(item, m, b, message = '') {
     const version = ++panelVersion;
 
@@ -662,8 +1091,12 @@
         return;
       }
 
-      if (item === 'Games' || item === 'Seasons') {
+      if (item === 'Games') {
+        await renderGames(m, version, message);
+        return;
+      }
 
+      if (item === 'Seasons') {
         const result = await checked(
           item === 'Games'
             ? db.rpc('get_viewer_team_games', {
@@ -781,7 +1214,7 @@
 
   if (footer) {
     footer.textContent =
-      'Phase 11B.4 · Roster management';
+      'Phase 11C.5 · Game management';
   }
 
   initialize();
