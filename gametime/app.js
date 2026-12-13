@@ -1042,7 +1042,10 @@
 
     feedback.setAttribute('role', 'status');
 
-    panel.append(select, feedback, body);
+    const correctionHost = element('div');
+panel.append(select, feedback, body, correctionHost);
+let correctionPanel = null;
+let correctionKey = '';panel.append(select, feedback, body);
 
     let game = '';
     let session = null;
@@ -1109,8 +1112,90 @@
 
       if (!current() || token !== epoch) return;
 
-      d = data;
+            d = data;
       draw();
+      syncCorrections();
+    }
+
+    function syncCorrections() {
+      const enabled = d && [
+        'in_progress',
+        'halftime',
+        'completed'
+      ].includes(d.game_status);
+
+      const key = enabled
+        ? game + ':' + d.game_status + ':' + (session || '')
+        : '';
+
+      if (key === correctionKey) return;
+
+      correctionPanel?.destroy();
+      correctionPanel = null;
+      correctionHost.replaceChildren();
+      correctionKey = key;
+
+      if (!enabled) return;
+
+      if (!window.GametimeCorrections) {
+        correctionHost.append(
+          element(
+            'p',
+            'Correction module unavailable. Reload the app.'
+          )
+        );
+        return;
+      }
+
+      const mountedGame = game;
+      const mountedEpoch = epoch;
+
+      correctionPanel = window.GametimeCorrections.mount({
+        container: correctionHost,
+        gameId: mountedGame,
+
+        getSession: () => session,
+
+        isCurrent: () =>
+          current() &&
+          epoch === mountedEpoch &&
+          game === mountedGame,
+
+        rpc: async (name, parameters) => {
+          if (
+            name === 'get_coach_game_correction_history'
+          ) {
+            return rpc(name, parameters);
+          }
+
+          if (busy || refreshing) {
+            throw new Error(
+              'Game controls are busy. Try again.'
+            );
+          }
+
+          busy = true;
+          select.disabled = true;
+          body.inert = true;
+
+          try {
+            return await rpc(name, parameters);
+
+          } finally {
+            body.inert = false;
+            select.disabled = false;
+            busy = false;
+          }
+        },
+
+        onChanged: async () => {
+          chosen.clear();
+          outgoing.clear();
+          incoming.clear();
+
+          await refresh();
+        }
+      });
     }
 
     async function act(fn) {
@@ -1571,8 +1656,13 @@
       }
     }
 
-    select.onchange = async () => {
+        select.onchange = async () => {
       epoch++;
+
+      correctionPanel?.destroy();
+      correctionPanel = null;
+      correctionKey = '';
+      correctionHost.replaceChildren();
       busy = true;
       select.disabled = true;
 
@@ -1799,7 +1889,7 @@
 
   if (footer) {
     footer.textContent =
-      'Phase 11D.5D - Practice Game Access';
+      'Phase 11D.7D-2B - Historical Corrections';
   }
 
   initialize();
