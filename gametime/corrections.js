@@ -1,3 +1,4 @@
+
 (function () {
   'use strict';
 
@@ -17,7 +18,6 @@
 
   function formatTime(value) {
     const seconds = Math.max(0, Number(value) || 0);
-
     return Math.floor(seconds / 60) + ':' +
       String(seconds % 60).padStart(2, '0');
   }
@@ -78,7 +78,6 @@
     }
 
     node.value = selected;
-
     return node;
   }
 
@@ -96,6 +95,9 @@
     let busy = false;
     let loading = false;
     let editor = null;
+    let editorFeedback = null;
+
+    const eventCards = new Map();
 
     const valid = () =>
       typeof isCurrent !== 'function' || isCurrent();
@@ -123,12 +125,21 @@
     root.append(summary, feedback, content);
     container.append(root);
 
-    function message(text, error = false) {
-      feedback.textContent = text;
+    function message(text, error = false, target = null) {
+      const destination =
+        target || editorFeedback || feedback;
 
-      feedback.style.color = error
+      destination.textContent = text;
+
+      destination.style.color = error
         ? '#fca5a5'
         : '#86efac';
+    }
+
+    function closeEditor() {
+      editor?.remove();
+      editor = null;
+      editorFeedback = null;
     }
 
     function session() {
@@ -204,6 +215,11 @@
 
       busy = true;
 
+      const eventId = extra.p_event_id ||
+        (history.corrections || []).find(
+          item => item.correction_id === extra.p_correction_id
+        )?.event_id || extra.p_before_event_id;
+
       const controls = Array.from(
         root.querySelectorAll('button,input,select,textarea')
       );
@@ -218,19 +234,48 @@
 
       message('Saving correction...');
 
+      let saved = false;
+
       try {
         await rpc(name, {
           ...baseArgs(reason),
           ...extra
         });
 
+        saved = true;
+
         if (!valid()) return;
 
-        editor = null;
-
-        message('Correction saved successfully.');
+        closeEditor();
 
         await load();
+
+        const targetCard = eventCards.get(eventId);
+
+        if (targetCard) {
+          const notice = el('p');
+
+          notice.setAttribute('role', 'status');
+
+          targetCard.append(notice);
+
+          message(
+            'Correction saved successfully.',
+            false,
+            notice
+          );
+
+          targetCard.scrollIntoView({
+            block: 'nearest'
+          });
+
+        } else {
+          message(
+            'Correction saved successfully.',
+            false,
+            feedback
+          );
+        }
 
         if (typeof onChanged === 'function') {
           try {
@@ -239,14 +284,17 @@
             message(
               'Correction saved. Refresh the game display: ' +
               error.message,
-              true
+              true,
+              feedback
             );
           }
         }
 
       } catch (error) {
         message(
-          'Correction rejected: ' + error.message,
+          saved
+            ? 'Correction saved. Refresh history: ' + error.message
+            : 'Correction rejected: ' + error.message,
           true
         );
 
@@ -259,24 +307,38 @@
       }
     }
 
-    function openEditor(title) {
-      if (busy || !canEdit()) return null;
+    function openEditor(title, host) {
+      if (busy || loading || !canEdit()) return null;
 
-      editor?.remove();
+      closeEditor();
+
+      feedback.textContent = '';
 
       editor = card();
 
+      editor.style.borderColor = '#f59e0b';
+
+      editorFeedback = el('p', '');
+      editorFeedback.setAttribute('role', 'status');
+
       editor.append(
         el('h3', title),
-        btn('Cancel', () => {
-          editor?.remove();
-          editor = null;
-        })
+        btn('Cancel', closeEditor),
+        editorFeedback
       );
 
-      content.prepend(editor);
+      (host || content).append(editor);
 
       return editor;
+    }
+
+    function revealEditor(parent) {
+      if (!parent) return;
+
+      parent.scrollIntoView({
+        block: 'nearest',
+        behavior: 'smooth'
+      });
     }
 
     function addReason(parent) {
@@ -284,16 +346,18 @@
 
       reason.rows = 2;
       reason.required = true;
-      reason.placeholder = 'Explain why this correction is needed';
+      reason.placeholder =
+        'Explain why this correction is needed';
 
       parent.append(label('Correction reason', reason));
 
       return reason;
     }
 
-    function editTime(event) {
+    function editTime(event, host) {
       const parent = openEditor(
-        'Edit substitution time'
+        'Edit substitution time',
+        host
       );
 
       if (!parent) return;
@@ -311,7 +375,9 @@
         formatTime(event.clock_seconds)
       );
 
-      parent.append(label('Corrected time (MM:SS)', time));
+      parent.append(
+        label('Corrected time (MM:SS)', time)
+      );
 
       const reason = addReason(parent);
 
@@ -338,6 +404,8 @@
           }
         })
       );
+
+      revealEditor(parent);
     }
 
     function lineupBefore(event) {
@@ -383,9 +451,10 @@
       return [...slots.values()];
     }
 
-    function editPlayers(event) {
+    function editPlayers(event, host) {
       const parent = openEditor(
-        'Correct substitution players'
+        'Correct substitution players',
+        host
       );
 
       if (!parent) return;
@@ -449,7 +518,9 @@
           incoming?.player_id || ''
         );
 
-        group.append(label('Correct incoming player', choice));
+        group.append(
+          label('Correct incoming player', choice)
+        );
 
         selections.push(choice);
         parent.append(group);
@@ -492,11 +563,14 @@
           );
         })
       );
+
+      revealEditor(parent);
     }
 
-    function insertSubstitution() {
+    function insertSubstitution(host, initialAnchor = '') {
       const parent = openEditor(
-        'Insert missed substitution'
+        'Insert missed substitution',
+        host
       );
 
       if (!parent) return;
@@ -530,17 +604,18 @@
         });
       }
 
-      const anchor = select(options);
+      const anchor = select(options, initialAnchor);
 
       parent.append(
         label('Insert before historical event', anchor)
       );
 
       const time = input('');
-
       time.placeholder = 'MM:SS';
 
-      parent.append(label('Actual substitution time', time));
+      parent.append(
+        label('Actual substitution time', time)
+      );
 
       const choices = el('div');
       parent.append(choices);
@@ -570,6 +645,15 @@
         }
 
         if (!selectedAnchor) return;
+
+        const selectedCard =
+          eventCards.get(selectedAnchor.event_id);
+
+        if (selectedCard) {
+          selectedCard.append(parent);
+        } else if (host) {
+          host.append(parent);
+        }
 
         time.value = formatTime(
           selectedAnchor.clock_seconds
@@ -620,6 +704,8 @@
             choices.append(row);
           }
         }
+
+        revealEditor(parent);
       }
 
       anchor.onchange = drawChoices;
@@ -669,11 +755,18 @@
           }
         })
       );
+
+      if (initialAnchor) {
+        drawChoices();
+      }
+
+      revealEditor(parent);
     }
 
-    function voidEvent(event) {
+    function voidEvent(event, host) {
       const parent = openEditor(
-        'Remove incorrect substitution'
+        'Remove incorrect substitution',
+        host
       );
 
       if (!parent) return;
@@ -705,13 +798,16 @@
           );
         })
       );
+
+      revealEditor(parent);
     }
 
-    function reverseCorrection(correction) {
+    function reverseCorrection(correction, host) {
       const redo = correction.correction_type === 'undo';
 
       const parent = openEditor(
-        redo ? 'Redo correction' : 'Undo correction'
+        redo ? 'Redo correction' : 'Undo correction',
+        host
       );
 
       if (!parent) return;
@@ -750,11 +846,63 @@
           }
         )
       );
+
+      revealEditor(parent);
+    }
+
+    function correctionCard(correction, interactive = true) {
+      const item = card();
+
+      item.style.cssText +=
+        ';border-color:#666;margin:8px 0';
+
+      item.append(
+        el(
+          'strong',
+          correction.correction_type.replaceAll('_', ' ')
+        ),
+        el('p', correction.reason || ''),
+        el(
+          'small',
+          correction.corrected_at
+            ? new Date(
+                correction.corrected_at
+              ).toLocaleString()
+            : ''
+        )
+      );
+
+      if (correction.has_been_reversed) {
+        item.append(el('p', 'Reversed'));
+
+      } else if (
+        interactive &&
+        canEdit() &&
+        [
+          'event_time_correction',
+          'substitution_correction',
+          'event_void',
+          'undo',
+          'redo'
+        ].includes(correction.correction_type)
+      ) {
+        item.append(
+          btn(
+            correction.correction_type === 'undo'
+              ? 'Redo correction'
+              : 'Undo correction',
+            () => reverseCorrection(correction, item)
+          )
+        );
+      }
+
+      return item;
     }
 
     function render() {
+      closeEditor();
       content.replaceChildren();
-      editor = null;
+      eventCards.clear();
 
       if (!history) return;
 
@@ -768,6 +916,8 @@
         ),
         btn('Refresh history', load)
       );
+
+      const insertionHost = el('div');
 
       if (!history.corrections_allowed) {
         content.append(
@@ -783,12 +933,14 @@
         );
 
       } else {
-        content.append(
+        insertionHost.append(
           btn(
             '+ Insert missed substitution',
-            insertSubstitution
+            () => insertSubstitution(insertionHost)
           )
         );
+
+        content.append(insertionHost);
       }
 
       content.append(
@@ -802,12 +954,16 @@
             Number(a.event_sequence)
         );
 
+      const corrections = history.corrections || [];
+
       if (!events.length) {
         content.append(el('p', 'No recorded events.'));
       }
 
       for (const event of events) {
         const item = card();
+
+        eventCards.set(event.event_id, item);
 
         item.append(
           el(
@@ -841,84 +997,130 @@
           }
         }
 
+        const controls = el('div');
+
+        controls.style.cssText =
+          'display:flex;flex-wrap:wrap;gap:6px';
+
+        const inlineHost = el('div');
+
         if (
           canEdit() &&
           event.event_type === 'substitution' &&
           !event.voided
         ) {
-          const controls = el('div');
-
-          controls.style.cssText =
-            'display:flex;flex-wrap:wrap;gap:6px';
-
           controls.append(
-            btn('Edit time', () => editTime(event)),
-            btn('Edit players', () => editPlayers(event)),
-            btn('Remove', () => voidEvent(event))
+            btn(
+              'Edit time',
+              () => editTime(event, inlineHost)
+            ),
+            btn(
+              'Edit players',
+              () => editPlayers(event, inlineHost)
+            ),
+            btn(
+              'Remove',
+              () => voidEvent(event, inlineHost)
+            )
+          );
+        }
+
+        if (
+          canEdit() &&
+          !event.voided &&
+          [
+            'substitution',
+            'period_end',
+            'game_end'
+          ].includes(event.event_type)
+        ) {
+          controls.append(
+            btn(
+              'Insert before',
+              () => insertSubstitution(
+                inlineHost,
+                event.event_id
+              )
+            )
+          );
+        }
+
+        item.append(controls, inlineHost);
+
+        const eventCorrections = corrections.filter(
+          correction =>
+            correction.event_id === event.event_id
+        );
+
+        if (eventCorrections.length) {
+          const audit = el('details');
+
+          audit.open = true;
+
+          audit.append(
+            el(
+              'summary',
+              'Corrections (' +
+              eventCorrections.length +
+              ')'
+            )
           );
 
-          item.append(controls);
+          for (const correction of eventCorrections) {
+            audit.append(
+              correctionCard(correction)
+            );
+          }
+
+          item.append(audit);
         }
 
         content.append(item);
       }
 
-      content.append(
-        el('h3', 'Correction audit history')
+      const fullAudit = el('details');
+
+      fullAudit.style.marginTop = '16px';
+
+      fullAudit.append(
+        el(
+          'summary',
+          'Complete correction audit history (' +
+          corrections.length +
+          ')'
+        )
       );
 
-      const corrections = history.corrections || [];
-
       if (!corrections.length) {
-        content.append(
+        fullAudit.append(
           el('p', 'No historical corrections recorded.')
         );
       }
 
       for (const correction of corrections) {
-        const item = card();
+        const linkedCard =
+          eventCards.get(correction.event_id);
 
-        item.append(
-          el(
-            'strong',
-            correction.correction_type.replaceAll('_', ' ')
-          ),
-          el('p', correction.reason || ''),
-          el(
-            'small',
-            correction.corrected_at
-              ? new Date(
-                  correction.corrected_at
-                ).toLocaleString()
-              : ''
-          )
+        const item = correctionCard(
+          correction,
+          !linkedCard
         );
 
-        if (correction.has_been_reversed) {
-          item.append(el('p', 'Reversed'));
-
-        } else if (
-          canEdit() &&
-          [
-            'event_time_correction',
-            'substitution_correction',
-            'event_void',
-            'undo',
-            'redo'
-          ].includes(correction.correction_type)
-        ) {
+        if (linkedCard) {
           item.append(
-            btn(
-              correction.correction_type === 'undo'
-                ? 'Redo correction'
-                : 'Undo correction',
-              () => reverseCorrection(correction)
-            )
+            btn('Go to event', () => {
+              linkedCard.scrollIntoView({
+                block: 'start',
+                behavior: 'smooth'
+              });
+            })
           );
         }
 
-        content.append(item);
+        fullAudit.append(item);
       }
+
+      content.append(fullAudit);
     }
 
     root.addEventListener('toggle', () => {
@@ -935,7 +1137,7 @@
   }
 
   window.GametimeCorrections = Object.freeze({
-    version: '11D.7D-1',
+    version: '11D.7E-A',
     mount
   });
 
